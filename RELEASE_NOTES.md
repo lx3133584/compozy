@@ -1,3 +1,9 @@
+## 0.8.5 - 2026-12-07
+
+### Bug Fixes
+
+- Replace session list pagination with accumulating load more (#2167)
+
 ## 0.8.4 - 2026-12-06
 
 ### Bug Fixes
