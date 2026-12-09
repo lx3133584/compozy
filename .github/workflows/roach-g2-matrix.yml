@@ -1,0 +1,29 @@
+name: Roach 2176 G2 escaping matrix probe
+
+# Evidence-only matrix for compozy/compozy#2176 Greptile G2. Not part of the PR.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - probe/g2-double-escape
+
+permissions:
+  contents: read
+
+jobs:
+  g2-matrix:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run G2 double-layer escaping matrix
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./internal/subprocess/ -run '^TestProbeG2Matrix$' -v -count=1
