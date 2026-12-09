@@ -1,0 +1,32 @@
+name: Roach 2176 Windows CMD probe
+
+# Temporary root-cause probe for compozy/compozy#2176. This workflow lives only
+# on the probe branch and is not part of the eventual PR. It runs the
+# Windows-only fixture probe on a real windows-latest runner to capture the
+# unfixed failure shape (batch start vs. cmd.exe argument re-parsing).
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - probe/2176-windows-cmd
+
+permissions:
+  contents: read
+
+jobs:
+  probe-cmd-boundary:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Windows CMD batch argument-boundary probe
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./internal/subprocess/ -run '^TestWindowsProbeCmdBatchArgBoundary$' -v -count=1
