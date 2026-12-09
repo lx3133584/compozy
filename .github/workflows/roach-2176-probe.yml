@@ -25,8 +25,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run Windows CMD batch argument-boundary probe
+      - name: Run Windows CMD batch boundary probes
         shell: bash
         env:
           CGO_ENABLED: "0"
-        run: go test ./internal/subprocess/ -run '^TestWindowsProbeCmdBatchArgBoundary$' -v -count=1
+        run: go test ./internal/subprocess/ -run 'TestWindowsProbe' -v -count=1
