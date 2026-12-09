@@ -1,0 +1,29 @@
+name: C2 metacharacter red probe
+
+# Temporary evidence workflow on the red probe branch only; not part of the PR.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - evidence/c2-red
+
+permissions:
+  contents: read
+
+jobs:
+  probe-c2:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run cmd-metacharacter regression (expected RED before fix)
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./internal/subprocess/ -run '^TestWindowsBatchLaunchProtectsCmdMetacharacters$' -v -count=1
