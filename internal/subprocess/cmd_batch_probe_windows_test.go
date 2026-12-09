@@ -4,21 +4,20 @@ package subprocess
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
 
 // This file is the Windows-only evidence probe for compozy/compozy#2176.
-// It is not part of the permanent regression suite; the permanent tests are
-// the cross-platform table tests in windows_batch_command_test.go plus a
-// Windows fixture test kept with the fix branch. The probe runs on the
-// maintainer's fork via .github/workflows/roach-2176-probe.yml on
-// windows-latest to capture the real cmd.exe behavior that Linux cannot show.
+// It lives only on the probe branch and is not part of the eventual PR.
+// The permanent regression test uses the same RAW-argument assertion shape
+// without depending on Node.js.
 
 // probeBatchArgs mirrors npxPrepareArgs for
 // `npx -y @agentclientprotocol/claude-agent-acp@latest`.
@@ -31,18 +30,18 @@ func probeBatchArgs() []string {
 	}
 }
 
-// writeProbeBatch creates an uppercase-extension .CMD fixture inside a
+// writeEchoBatch creates an uppercase-extension .CMD fixture inside a
 // "Program Files" directory (mirroring C:\Program Files\nodejs\npx.CMD).
-// The batch records RAW=%* and each de-quoted argument (%~n) into a marker
-// file at the (space-free) temp root.
-func writeProbeBatch(t *testing.T, dir string) (cmdPath string, marker string) {
+// The batch records RAW=%* (the exact raw tail that a real npm .CMD shim
+// forwards to node) plus the de-quoted positional %~n values for diagnosis.
+func writeEchoBatch(t *testing.T, dir string) (cmdPath string, marker string) {
 	t.Helper()
 
 	spaceDir := filepath.Join(dir, "Program Files")
 	if err := os.MkdirAll(spaceDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	marker = filepath.Join(dir, "args-marker.txt")
+	marker = filepath.Join(dir, "echo-marker.txt")
 	cmdPath = filepath.Join(spaceDir, "probe-npx.CMD")
 
 	script := "@echo off\r\n" +
@@ -61,116 +60,130 @@ func writeProbeBatch(t *testing.T, dir string) (cmdPath string, marker string) {
 	return cmdPath, marker
 }
 
-func readProbeMarker(t *testing.T, marker string) string {
+// writeNodeArgvBatch creates a .CMD that forwards %* to a small Node helper,
+// exactly like the npm npx.CMD shim forwards to npx-cli.js. The helper writes
+// process.argv.slice(2) as JSON to the path in ROACH_PROBE_MARKER, giving the
+// CRT-parsed argv truth that the real adapter receives.
+func writeNodeArgvBatch(t *testing.T, dir string) (cmdPath string, argvMarker string) {
 	t.Helper()
-	bytes, err := os.ReadFile(marker)
-	if err != nil {
-		t.Fatalf("probe: read marker %q: %v", marker, err)
+
+	spaceDir := filepath.Join(dir, "Program Files")
+	if err := os.MkdirAll(spaceDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	return string(bytes)
+	argvMarker = filepath.Join(dir, "node-argv.json")
+	jsPath := filepath.Join(spaceDir, "args-echo.js")
+	js := "const fs = require('fs');\n" +
+		"try {\n" +
+		"  fs.writeFileSync(process.env.ROACH_PROBE_MARKER, JSON.stringify(process.argv.slice(2)));\n" +
+		"} catch (err) {\n" +
+		"  fs.writeFileSync(process.env.ROACH_PROBE_MARKER, 'ERROR:' + (err && err.message));\n" +
+		"}\n"
+	if err := os.WriteFile(jsPath, []byte(js), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmdPath = filepath.Join(spaceDir, "probe-node.CMD")
+	bat := "@echo off\r\n" +
+		"node \"" + jsPath + "\" %*\r\n" +
+		"exit /b %ERRORLEVEL%\r\n"
+	if err := os.WriteFile(cmdPath, []byte(bat), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return cmdPath, argvMarker
 }
 
-func waitProbeProcess(t *testing.T, proc interface {
-	Done() <-chan struct{}
-	Wait() error
-	Shutdown(context.Context) error
-}, ctx context.Context) error {
+// launchProbeViaLaunch runs a fixture through the production Launch boundary
+// and fails the test if the process does not exit cleanly.
+func launchProbeViaLaunch(t *testing.T, cmdPath string, args []string, extraEnv ...string) {
 	t.Helper()
-	select {
-	case <-proc.Done():
-	case <-time.After(45 * time.Second):
-		_ = proc.Shutdown(ctx)
-		t.Fatal("probe: process did not exit within 45s")
-	}
-	return proc.Wait()
-}
-
-// TestWindowsProbeCmdBatchArgBoundary drives the production Launch boundary
-// with the same argument shape as the npx warm-up. On the unfixed code this
-// fails with the batch path truncated at the space ("...\Program' is not
-// recognized"); with the batch shaping fix every argument must survive and
-// ARG4 must be the single value "exit 0".
-func TestWindowsProbeCmdBatchArgBoundary(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	cmdPath, marker := writeProbeBatch(t, dir)
-	args := probeBatchArgs()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
+	env := append(os.Environ(), extraEnv...)
 	proc, err := Launch(ctx, LaunchConfig{
 		Command:          cmdPath,
 		Executable:       cmdPath,
 		Args:             args,
 		Dir:              filepath.Dir(cmdPath),
-		Env:              os.Environ(),
+		Env:              env,
 		DisableTransport: true,
 	})
 	if err != nil {
-		t.Fatalf("probe: Launch(.CMD) returned error: %v", err)
+		t.Fatalf("probe: Launch(%s) returned error: %v", filepath.Base(cmdPath), err)
 	}
 
-	waitErr := waitProbeProcess(t, proc, ctx)
-	markerText := readProbeMarker(t, marker)
-	t.Logf("probe Launch marker output:\n%s", markerText)
-	t.Logf("probe Launch wait error: %v", waitErr)
-
-	if waitErr != nil {
-		t.Errorf("probe: batch process exited with error: %v", waitErr)
+	select {
+	case <-proc.Done():
+	case <-time.After(45 * time.Second):
+		_ = proc.Shutdown(ctx)
+		t.Fatalf("probe: %s did not exit within 45s", filepath.Base(cmdPath))
 	}
-	for _, want := range []string{
-		"ARG1=[-y]",
-		"ARG2=[--package=@agentclientprotocol/claude-agent-acp@latest]",
-		"ARG3=[--call]",
-		"ARG4=[exit 0]",
-	} {
-		if !strings.Contains(markerText, want) {
-			t.Errorf("probe: marker missing %q; marker:\n%s", want, markerText)
-		}
+	if waitErr := proc.Wait(); waitErr != nil {
+		t.Fatalf("probe: %s exited with error: %v", filepath.Base(cmdPath), waitErr)
 	}
 }
 
-// TestWindowsProbeShapedCommandLine verifies the exact raw command line built
-// by windowsBatchLaunchCommand works under real cmd.exe when supplied through
-// SysProcAttr.CmdLine, independently of the Launch integration.
-func TestWindowsProbeShapedCommandLine(t *testing.T) {
+func readProbeFile(t *testing.T, path string) string {
+	t.Helper()
+	bytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("probe: read %q: %v", path, err)
+	}
+	return string(bytes)
+}
+
+// TestWindowsProbeLaunchRawArgs asserts the raw %* tail preserved by the
+// shaped launch. This is the same text the real npx.CMD shim forwards to
+// node; cmd's %~n positionals split on '=' and are not the right oracle.
+func TestWindowsProbeLaunchRawArgs(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	cmdPath, marker := writeProbeBatch(t, dir)
-	args := probeBatchArgs()
+	cmdPath, marker := writeEchoBatch(t, dir)
+	launchProbeViaLaunch(t, cmdPath, probeBatchArgs())
 
-	cmdExe, commandLine := windowsBatchLaunchCommand(cmdPath, args, os.Getenv("SystemRoot"))
-	t.Logf("probe shaped command line: %s", commandLine)
+	markerText := readProbeFile(t, marker)
+	t.Logf("probe RAW marker output:\n%s", markerText)
 
-	cmd := exec.Command(cmdExe)
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: commandLine}
-	cmd.Dir = filepath.Dir(cmdPath)
-	cmd.Env = os.Environ()
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
+	wantRaw := `RAW=-y --package=@agentclientprotocol/claude-agent-acp@latest --call "exit 0"`
+	if !strings.Contains(markerText, wantRaw) {
+		t.Fatalf("probe: raw %%* tail mismatch; want line %q; marker:\n%s", wantRaw, markerText)
+	}
+}
 
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("probe: shaped cmd.Start failed: %v (stderr=%s)", err, stderr.String())
+// TestWindowsProbeNodeArgvTruth is the end-to-end oracle for the real shim
+// chain: shaped cmd.exe -> fixture .CMD -> node helper -> process.argv.
+func TestWindowsProbeNodeArgvTruth(t *testing.T) {
+	t.Parallel()
+
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skipf("probe: node not available on PATH, skipping argv oracle: %v", err)
 	}
 
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("probe: shaped batch exited with error: %v (stderr=%s)", err, stderr.String())
-		}
-	case <-time.After(45 * time.Second):
-		_ = cmd.Process.Kill()
-		t.Fatal("probe: shaped process did not exit within 45s")
+	dir := t.TempDir()
+	cmdPath, argvMarker := writeNodeArgvBatch(t, dir)
+	launchProbeViaLaunch(t, cmdPath, probeBatchArgs(), "ROACH_PROBE_MARKER="+argvMarker)
+
+	raw := readProbeFile(t, argvMarker)
+	t.Logf("probe node argv JSON: %s", raw)
+	if strings.HasPrefix(raw, "ERROR:") {
+		t.Fatalf("probe: node helper failed: %s", raw)
 	}
 
-	markerText := readProbeMarker(t, marker)
-	t.Logf("probe shaped marker output:\n%s", markerText)
-	if !strings.Contains(markerText, "ARG4=[exit 0]") {
-		t.Fatalf("probe: shaped command line did not preserve \"exit 0\" as one argv; marker:\n%s", markerText)
+	var argv []string
+	if err := json.Unmarshal([]byte(raw), &argv); err != nil {
+		t.Fatalf("probe: node helper wrote invalid JSON %q: %v", raw, err)
+	}
+
+	want := []string{
+		"-y",
+		"--package=@agentclientprotocol/claude-agent-acp@latest",
+		"--call",
+		"exit 0",
+	}
+	if !reflect.DeepEqual(argv, want) {
+		t.Fatalf("probe: node process.argv = %#v, want %#v", argv, want)
 	}
 }
