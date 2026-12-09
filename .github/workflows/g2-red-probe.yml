@@ -1,0 +1,30 @@
+name: Windows G2 child argv red probe
+
+# Evidence-only RED branch for compozy/compozy#2187. Runs the new child-argv
+# regression against the pre-fix encoder (94435fb3f) to capture the real split.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - evidence/g2-red
+
+permissions:
+  contents: read
+
+jobs:
+  g2-red:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run child argv regression (expect red)
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./internal/subprocess/ -run '^TestWindowsBatchLaunchDeliversExactChildArgv$' -v -count=1
