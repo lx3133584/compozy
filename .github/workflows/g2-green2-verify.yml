@@ -1,0 +1,27 @@
+name: Windows G2 green2 verification
+
+# Evidence-only GREEN2 for compozy/compozy#2187 (F4 absolute helper + multi-arg).
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - evidence/g2-green2
+
+permissions:
+  contents: read
+
+jobs:
+  g2-green2:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Windows batch launch regressions
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./internal/subprocess/ -run '^TestWindowsBatchLaunch' -v -count=1
