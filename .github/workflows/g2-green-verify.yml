@@ -1,0 +1,30 @@
+name: Windows G2 child argv green verification
+
+# Evidence-only GREEN branch for compozy/compozy#2187. Runs the full Windows
+# batch launch regression set (including the child-argv oracle) on the fix.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - evidence/g2-green
+
+permissions:
+  contents: read
+
+jobs:
+  g2-green:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Windows batch launch regressions
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./internal/subprocess/ -run '^TestWindowsBatchLaunch' -v -count=1
