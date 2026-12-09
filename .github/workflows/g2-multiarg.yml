@@ -1,0 +1,27 @@
+name: Windows G2 multi-arg state probe
+
+# Evidence-only multi-argument cross-state probe for compozy/compozy#2187 F3.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - probe/g2-multiaarg
+
+permissions:
+  contents: read
+
+jobs:
+  multi-arg:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run multi-argument quote-state matrix
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./internal/subprocess/ -run '^TestProbeMultiArg$' -v -count=1
