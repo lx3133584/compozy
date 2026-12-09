@@ -1,0 +1,32 @@
+name: Windows CMD launch verification
+
+# Temporary verification workflow on the evidence branch for the #2176 fix.
+# It runs the permanent Windows regression test on a real windows-latest
+# runner; this file is not part of the pull request.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - evidence/2176-formal-windows
+
+permissions:
+  contents: read
+
+jobs:
+  verify-windows-batch-launch:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Windows batch launch regression tests
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./internal/subprocess/ -run '^TestWindowsBatchLaunch' -v -count=1
