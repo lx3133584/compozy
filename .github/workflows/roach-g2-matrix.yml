@@ -26,4 +26,4 @@ jobs:
         shell: bash
         env:
           CGO_ENABLED: "0"
-        run: go test ./internal/subprocess/ -run '^TestProbeG2Matrix$' -v -count=1
+        run: go test ./internal/subprocess/ -run '^TestProbeG2Matrix2$' -v -count=1
