@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  INLINE_CODE_CLASS,
   PROSE_LINK,
   PROSE_TYPE,
   PROSE_TYPE_COMPACT,
@@ -86,6 +87,39 @@ describe("compact prose heading tier token contract", () => {
       expect(readRem(PROSE_TYPE_COMPACT[level])).toBeLessThanOrEqual(readRem(PROSE_TYPE[level]));
     });
   }
+});
+
+function readInlineCodePaddingSteps(): { normal: number; compact: number } {
+  let normal: number | undefined;
+  let compact: number | undefined;
+  for (const token of INLINE_CODE_CLASS.split(" ")) {
+    const utility = token.slice(token.lastIndexOf(":") + 1);
+    const match = utility.match(/^px-(\d+(?:\.\d+)?)$/);
+    if (!match) continue;
+    const steps = Number(match[1]);
+    if (token.includes("compact=true")) compact = steps;
+    else normal = steps;
+  }
+  if (normal === undefined || compact === undefined)
+    throw new Error(`expected normal and compact px-* utilities in ${INLINE_CODE_CLASS}`);
+  return { normal, compact };
+}
+
+describe("inline code punctuation spacing contract", () => {
+  const { normal, compact } = readInlineCodePaddingSteps();
+
+  it("Should keep reading inline code tight enough to hug adjacent punctuation", () => {
+    // px-1.5 (6px) made "( code )" read like a spaced word; one step (4px) is the tight ceiling.
+    expect(normal).toBeLessThanOrEqual(1);
+  });
+
+  it("Should keep enough horizontal padding for the code background to stay legible", () => {
+    expect(normal).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it("Should not make compact prose airier than reading prose", () => {
+    expect(compact).toBeLessThanOrEqual(normal);
+  });
 });
 
 describe.each(THEMES)("prose link color token contract (%s theme)", theme => {

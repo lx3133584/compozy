@@ -48,3 +48,12 @@ without closing the active text or reasoning part, preserving following whitespa
 Existing version-4 session databases upgrade affected entries in place via
 `internal/store/sessiondb/transcript_projection_upgrade.go` without altering raw event bytes or
 unrelated entries.
+
+Issue #2212: inline code sat too far from adjacent punctuation because `INLINE_CODE_CLASS` used
+`px-1.5` (6px) in reading prose and `px-1` (4px) in compact prose, so `( \`code\` )`,
+`\`[data-test=pay]\`.`, and `\`v0.9.4\`:` read like spaced typos. The horizontal inset is now
+`px-1` (4px) reading and `px-0.5` (2px) compact, keeping the code background legible. Owned visual
+coverage: the `InlineCodePunctuation` Storybook story renders the three examples in both densities,
+and `prose-ladder-contract.test.ts` pins the padding steps. A Chromium probe against the compiled
+Storybook CSS reads 4px/2px computed padding and confirms the punctuation hugs the chip; the live
+send/reload walkthrough remains part of the browser scenario suite.

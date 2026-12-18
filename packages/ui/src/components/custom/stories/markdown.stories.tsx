@@ -105,3 +105,27 @@ export const TableOverflow: Story = {
     await expect(second).toHaveFocus();
   },
 };
+
+// Inline code sits tight to adjacent punctuation; the spacing contract pins the padding step.
+const PUNCTUATION_PROSE = [
+  "(`e2e-chromium` and `e2e-webkit`)",
+  "",
+  "`[data-test=pay]`.",
+  "",
+  "`v0.9.4`:",
+].join("\n");
+
+export const InlineCodePunctuation: Story = {
+  render: () => (
+    <div className="flex flex-col gap-6">
+      <div>
+        <p className="mb-1 text-small-body text-fg-2">Reading</p>
+        <Markdown>{PUNCTUATION_PROSE}</Markdown>
+      </div>
+      <div>
+        <p className="mb-1 text-small-body text-fg-2">Compact</p>
+        <Markdown compact>{PUNCTUATION_PROSE}</Markdown>
+      </div>
+    </div>
+  ),
+};
